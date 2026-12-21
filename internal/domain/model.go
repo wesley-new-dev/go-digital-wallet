@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"net/mail"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ type Wallet struct {
 	Balance   int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	history   []Transaction
 }
 
 type User struct {
@@ -27,6 +29,23 @@ type User struct {
 	Email     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+func (w *Wallet) Clone() *Wallet {
+	if w == nil {
+		return nil
+	}
+
+	cloned := *w
+
+	if len(w.history) > 0 {
+		cloned.history = make([]Transaction, len(w.history))
+		copy(cloned.history, w.history)
+	} else {
+		cloned.history = nil
+	}
+
+	return &cloned
 }
 
 func NewMoney(amount int64, currency string) (Money, error) {
@@ -122,6 +141,12 @@ func (w *Wallet) Credit(amount Money) error {
 
 	w.Balance += amount.Amount
 	w.UpdatedAt = time.Now().UTC()
+	w.history = append(w.history, Transaction{
+		ID:        fmt.Sprintf("%s-tx-%d", w.ID, len(w.history)+1),
+		Type:      TransactionCredit,
+		Amount:    amount,
+		CreatedAt: time.Now().UTC(),
+	})
 
 	return nil
 }
@@ -145,6 +170,12 @@ func (w *Wallet) Debit(amount Money) error {
 
 	w.Balance -= amount.Amount
 	w.UpdatedAt = time.Now().UTC()
+	w.history = append(w.history, Transaction{
+		ID:        fmt.Sprintf("%s-tx-%d", w.ID, len(w.history)+1),
+		Type:      TransactionDebit,
+		Amount:    amount,
+		CreatedAt: time.Now().UTC(),
+	})
 
 	return nil
 }
@@ -181,8 +212,21 @@ func Transfer(from, to *Wallet, amount Money) error {
 	now := time.Now().UTC()
 	from.Balance -= amount.Amount
 	from.UpdatedAt = now
+	from.history = append(from.history, Transaction{
+		ID:        fmt.Sprintf("%s-tx-%d", from.ID, len(from.history)+1),
+		Type:      TransactionTransferOut,
+		Amount:    amount,
+		CreatedAt: now,
+	})
+
 	to.Balance += amount.Amount
 	to.UpdatedAt = now
+	to.history = append(to.history, Transaction{
+		ID:        fmt.Sprintf("%s-tx-%d", to.ID, len(to.history)+1),
+		Type:      TransactionTransferIn,
+		Amount:    amount,
+		CreatedAt: now,
+	})
 
 	return nil
 }
