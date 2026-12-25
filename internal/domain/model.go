@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"net/mail"
 	"strings"
@@ -54,16 +53,16 @@ func NewMoney(amount int64, currency string) (Money, error) {
 	for i := 0; i < len(cleanCurrency); i++ {
 		c := cleanCurrency[i]
 		if c < 'A' || c > 'Z' {
-			return Money{}, errors.New("currency must have exactly three characteres")
+			return Money{}, &ValidationError{Field: "currency", Reason: "must contain only letters"}
 		}
 	}
 
 	if utf8.RuneCountInString(cleanCurrency) != 3 {
-		return Money{}, errors.New("currency must have 3 characteres")
+		return Money{}, &ValidationError{Field: "currency", Reason: "must have 3 characters"}
 	}
 
 	if amount < 0 {
-		return Money{}, errors.New("amount must be greater than zero")
+		return Money{}, &ValidationError{Field: "amount", Reason: "must not be negative"}
 	}
 	return Money{Amount: amount, Currency: cleanCurrency}, nil
 }
@@ -74,20 +73,20 @@ func NewWallet(id string, currency string, balance int64) (*Wallet, error) {
 	for i := 0; i < len(cleanCurrency); i++ {
 		c := cleanCurrency[i]
 		if c < 'A' || c > 'Z' {
-			return nil, errors.New("currency must have exactly three characteres")
+			return nil, &ValidationError{Field: "currency", Reason: "must contain only letters"}
 		}
 	}
 
 	if id == "" {
-		return nil, errors.New("id cannot be empty")
+		return nil, &ValidationError{Field: "id", Reason: "cannot be empty"}
 	}
 
 	if utf8.RuneCountInString(cleanCurrency) != 3 {
-		return nil, errors.New("currency must have 3 characteres")
+		return nil, &ValidationError{Field: "currency", Reason: "must have 3 characters"}
 	}
 
 	if balance < 0 {
-		return nil, errors.New("balance cannot be negative")
+		return nil, &ValidationError{Field: "balance", Reason: "cannot be negative"}
 	}
 
 	now := time.Now().UTC()
@@ -102,7 +101,7 @@ func NewWallet(id string, currency string, balance int64) (*Wallet, error) {
 
 func NewUser(id string, fullName string, email string) (*User, error) {
 	if id == "" {
-		return nil, errors.New("id cannot be empty")
+		return nil, &ValidationError{Field: "id", Reason: "cannot be empty"}
 	}
 
 	cleanEmail, err := validateEmail(email)
@@ -113,7 +112,7 @@ func NewUser(id string, fullName string, email string) (*User, error) {
 	cleanName := strings.TrimSpace(fullName)
 
 	if utf8.RuneCountInString(cleanName) <= 1 || utf8.RuneCountInString(cleanName) >= 121 {
-		return nil, errors.New("name cannot have less than two characteres and greater than 120 characteres")
+		return nil, &ValidationError{Field: "full_name", Reason: "must have between 2 and 120 characters"}
 	}
 
 	now := time.Now().UTC()
@@ -128,15 +127,15 @@ func NewUser(id string, fullName string, email string) (*User, error) {
 
 func (w *Wallet) Credit(amount Money) error {
 	if w == nil {
-		return errors.New("wallet cannot be nil")
+		return fmt.Errorf("credit wallet: %w", ErrNilEntity)
 	}
 
 	if amount.Amount <= 0 {
-		return errors.New("amount must be greater than zero")
+		return &ValidationError{Field: "amount", Reason: "must be greater than zero"}
 	}
 
 	if amount.Currency != w.Currency {
-		return errors.New("amount currency cannot different than wallet currency")
+		return fmt.Errorf("wallet %s: %w", w.ID, ErrCurrencyMismatch)
 	}
 
 	w.Balance += amount.Amount
@@ -153,19 +152,24 @@ func (w *Wallet) Credit(amount Money) error {
 
 func (w *Wallet) Debit(amount Money) error {
 	if w == nil {
-		return errors.New("wallet cannot be nil")
+		return fmt.Errorf("debit wallet: %w", ErrNilEntity)
 	}
 
 	if amount.Amount <= 0 {
-		return errors.New("amount must be greater than zero")
+		return &ValidationError{Field: "amount", Reason: "must be greater than zero"}
 	}
 
 	if amount.Currency != w.Currency {
-		return errors.New("amount currency cannot different than wallet currency")
+		return fmt.Errorf("wallet %s: %w", w.ID, ErrCurrencyMismatch)
 	}
 
 	if w.Balance < amount.Amount {
-		return errors.New("insuficient value")
+		return &InsufficientBalanceError{
+			WalletID:  w.ID,
+			Currency:  w.Currency,
+			Available: w.Balance,
+			Required:  amount.Amount,
+		}
 	}
 
 	w.Balance -= amount.Amount
@@ -182,31 +186,36 @@ func (w *Wallet) Debit(amount Money) error {
 
 func Transfer(from, to *Wallet, amount Money) error {
 	if from == nil {
-		return errors.New("from cannot be nil")
+		return fmt.Errorf("source wallet: %w", ErrNilEntity)
 	}
 
 	if to == nil {
-		return errors.New("to cannot be nil")
+		return fmt.Errorf("destination wallet: %w", ErrNilEntity)
 	}
 
 	if from == to || from.ID == to.ID {
-		return errors.New("from cannot be the same as to")
+		return ErrSameWallet
 	}
 
 	if amount.Amount <= 0 {
-		return errors.New("amount cannot be greater than zero")
+		return &ValidationError{Field: "amount", Reason: "must be greater than zero"}
 	}
 
 	if from.Currency != amount.Currency {
-		return errors.New("from currency cannot be different than amount currency")
+		return fmt.Errorf("source wallet %s: %w", from.ID, ErrCurrencyMismatch)
 	}
 
 	if to.Currency != amount.Currency {
-		return errors.New("to currency cannot be different than amount currency")
+		return fmt.Errorf("destination wallet %s: %w", to.ID, ErrCurrencyMismatch)
 	}
 
 	if from.Balance < amount.Amount {
-		return errors.New("insufficient balance")
+		return &InsufficientBalanceError{
+			WalletID:  from.ID,
+			Currency:  from.Currency,
+			Available: from.Balance,
+			Required:  amount.Amount,
+		}
 	}
 
 	now := time.Now().UTC()
@@ -238,14 +247,14 @@ type UpdateUserInput struct {
 
 func (u *User) ApplyUpdate(input UpdateUserInput) error {
 	if u == nil {
-		return errors.New("user cannot be nil")
+		return fmt.Errorf("update user: %w", ErrNilEntity)
 	}
 
 	if input.FullName != nil {
 		cleanName := strings.TrimSpace(*input.FullName)
 		nameLength := utf8.RuneCountInString(cleanName)
 		if nameLength <= 1 || nameLength >= 121 {
-			return errors.New("name cannot have less than two characteres and greater than 120 characteres")
+			return &ValidationError{Field: "full_name", Reason: "must have between 2 and 120 characters"}
 		}
 	}
 
@@ -272,22 +281,22 @@ func (u *User) ApplyUpdate(input UpdateUserInput) error {
 func validateEmail(email string) (string, error) {
 	cleanEmail := strings.TrimSpace(email)
 	if cleanEmail == "" {
-		return "", errors.New("email cannot be empty")
+		return "", &ValidationError{Field: "email", Reason: "cannot be empty"}
 	}
 
 	addr, err := mail.ParseAddress(cleanEmail)
 	if err != nil || !strings.EqualFold(addr.Address, cleanEmail) {
-		return "", errors.New("email cannot be empty or invalid")
+		return "", &ValidationError{Field: "email", Reason: "is invalid"}
 	}
 
 	at := strings.LastIndex(addr.Address, "@")
 	if at <= 0 || at == len(addr.Address)-1 {
-		return "", errors.New("email cannot be empty or invalid")
+		return "", &ValidationError{Field: "email", Reason: "is invalid"}
 	}
 
 	domain := addr.Address[at+1:]
 	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
-		return "", errors.New("email cannot be empty or invalid")
+		return "", &ValidationError{Field: "email", Reason: "is invalid"}
 	}
 
 	return addr.Address, nil
