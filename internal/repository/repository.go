@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"wallet/internal/domain"
 )
@@ -53,12 +54,12 @@ func (r *InMemoryWalletRepository) FindByID(id string) (*domain.Wallet, error) {
 	defer r.mu.RUnlock()
 
 	if r.wallets == nil {
-		return nil, errors.New("wallet not found")
+		return nil, fmt.Errorf("find wallet %s: %w", id, domain.ErrWalletNotFound)
 	}
 
 	wallet, ok := r.wallets[id]
 	if !ok || wallet == nil {
-		return nil, errors.New("wallet not found")
+		return nil, fmt.Errorf("find wallet %s: %w", id, domain.ErrWalletNotFound)
 	}
 
 	return wallet.Clone(), nil
