@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"wallet/internal/domain"
 )
 
@@ -55,21 +56,21 @@ func (s *TransferService) ExecuteTransfer(input TransferInput) (TransferOutput, 
 		return TransferOutput{}, errors.New("wallets cannot be nil")
 	}
 	if input.FromWalletID == "" {
-		return TransferOutput{}, errors.New("from wallet ID cannot be empty")
+		return TransferOutput{}, &domain.ValidationError{Field: "from_wallet_id", Reason: "cannot be empty"}
 	}
 	if input.ToWalletID == "" {
-		return TransferOutput{}, errors.New("to wallet ID cannot be empty")
+		return TransferOutput{}, &domain.ValidationError{Field: "to_wallet_id", Reason: "cannot be empty"}
 	}
 	if input.IdempotencyKey == "" {
-		return TransferOutput{}, errors.New("idempotency key cannot be empty")
+		return TransferOutput{}, &domain.ValidationError{Field: "idempotency_key", Reason: "cannot be empty"}
 	}
 	if input.FromWalletID == input.ToWalletID {
-		return TransferOutput{}, errors.New("cannot be the same")
+		return TransferOutput{}, &domain.ValidationError{Field: "to_wallet_id", Reason: "cannot be the same as from_wallet_id"}
 	}
 
 	money, err := domain.NewMoney(input.Amount, input.Currency)
 	if err != nil {
-		return TransferOutput{}, err
+		return TransferOutput{}, fmt.Errorf("validate transfer amount: %w", err)
 	}
 
 	if existingTxID, ok := s.Store.Get(input.IdempotencyKey); ok {
@@ -81,26 +82,29 @@ func (s *TransferService) ExecuteTransfer(input TransferInput) (TransferOutput, 
 
 	walletFrom, err := s.Wallets.FindByID(input.FromWalletID)
 	if err != nil {
-		return TransferOutput{}, err
+		return TransferOutput{}, fmt.Errorf("load source wallet %s: %w", input.FromWalletID, err)
 	}
 
 	walletTo, err := s.Wallets.FindByID(input.ToWalletID)
 	if err != nil {
-		return TransferOutput{}, err
+		return TransferOutput{}, fmt.Errorf("load destination wallet %s: %w", input.ToWalletID, err)
 	}
 
-	if walletFrom == nil || walletTo == nil {
-		return TransferOutput{}, errors.New("wallet not found")
+	if walletFrom == nil {
+		return TransferOutput{}, fmt.Errorf("load source wallet %s: %w", input.FromWalletID, domain.ErrWalletNotFound)
+	}
+	if walletTo == nil {
+		return TransferOutput{}, fmt.Errorf("load destination wallet %s: %w", input.ToWalletID, domain.ErrWalletNotFound)
 	}
 
 	err = domain.Transfer(walletFrom, walletTo, money)
 	if err != nil {
-		return TransferOutput{}, err
+		return TransferOutput{}, fmt.Errorf("execute transfer: %w", err)
 	}
 
 	err = s.Wallets.SaveTransfer(walletFrom, walletTo)
 	if err != nil {
-		return TransferOutput{}, err
+		return TransferOutput{}, fmt.Errorf("save transfer: %w", err)
 	}
 
 	txID := input.IdempotencyKey
@@ -110,7 +114,7 @@ func (s *TransferService) ExecuteTransfer(input TransferInput) (TransferOutput, 
 
 	alreadyExists, storedTxID, err := s.Store.RegisterIfNew(input.IdempotencyKey, txID)
 	if err != nil {
-		return TransferOutput{}, err
+		return TransferOutput{}, fmt.Errorf("register idempotency: %w", err)
 	}
 
 	if alreadyExists {
@@ -119,7 +123,7 @@ func (s *TransferService) ExecuteTransfer(input TransferInput) (TransferOutput, 
 		}
 		return TransferOutput{
 			TransactionID: storedTxID,
-			Replayed: true,
+			Replayed:      true,
 		}, nil
 	}
 
